@@ -1,7 +1,7 @@
 """Keep allowlisted `name==X.Y.Z` pins on the newest stable PyPI release.
 
 `max_major` caps the major version, or `null` follows the newest release.
-The uv provider tool is pinned by a tool-lock instead; see `uv_tool.py`.
+The uv provider tool is pinned by `rcc.uv-version`; see `uv_tool.py`.
 """
 
 from __future__ import annotations

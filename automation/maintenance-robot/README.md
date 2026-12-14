@@ -17,16 +17,21 @@ the other phases still run.
 | RCC release | `rcc.json` | `rcc.env` | Newest stable `joshyorko/rcc` release (`max_major: null` means no cap); checksum is GitHub's SHA-256 asset digest |
 | GitHub Actions | `github_actions.json` | `.github/workflows/*.yml`, `.github/actions/*/action.yml` | Newest stable release within `max_major`, pinned as `owner/repo@<commit>  # <tag>` |
 | Python packages | `python_packages.json` | this robot's `conda.yaml` pip pins | Newest stable, unyanked PyPI release within `max_major` (`null` means no cap) |
-| uv provider tool | `uv_tool.json` | the `tool-lock` in this robot's `conda.yaml` | Newest stable `astral-sh/uv` release; the lock is created and verified by `rcc holotree uv-lock` |
+| uv provider tool | `uv_tool.json` | `rcc.uv-version` in this robot's `conda.yaml` | Newest stable `astral-sh/uv` release within `max_major` |
 
 The phases never downgrade, and they ignore drafts and prereleases.
 
-`conda.yaml` is an RCC provider plan with explicit layers so it can pin the
-uv provider tool: the `uv-runtime` layer carries a `tool-lock` from
-`rcc holotree uv-lock --version X.Y.Z`, and the `uv` layer inherits it. A lock
-names one platform, so this robot builds on Linux x86_64 only, which is all
-CI and `setup-rcc` support. Portable uv pinning is tracked in
-[joshyorko/rcc#320](https://github.com/joshyorko/rcc/issues/320).
+The robot requires RCC v18.20.1 or newer. One exact `rcc.uv-version` pin
+selects uv for both `uv-runtime` (Python) and `uv` (PyPI packages). The
+`pip:` group lists those packages. The task itself needs no uv package.
+
+We deliberately replaced the Linux-specific `tool-lock` and its committed
+archive and binary checksums with RCC-managed release verification. The
+updater edits only the version scalar. During provisioning, RCC selects the
+platform download, verifies its checksums and caches the verified tool.
+CI rebuilds the candidate environment before opening a PR, so a failed
+download or verification blocks the PR. The RCC executable itself remains
+checksum-pinned in `rcc.env`, and CI still runs on Linux x86_64.
 
 `conda.yaml` is the robot's environment source of truth. `robot.yaml` lists
 top-level `environment_*_freeze.yaml` files ahead of it, but they are ignored

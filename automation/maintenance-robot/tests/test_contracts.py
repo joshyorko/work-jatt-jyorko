@@ -71,15 +71,14 @@ class ContractTests(unittest.TestCase):
                 with self.subTest(package=package, target=target):
                     self.assertEqual(len(pattern.findall((REPO_ROOT / target).read_text())), 1)
 
-    def test_conda_yaml_pins_the_uv_tool_with_one_linux_lock(self):
-        from maintenance_robot.uv_tool import read_lock
+    def test_conda_yaml_pins_uv_for_both_providers(self):
+        from maintenance_robot.uv_tool import read_pin
 
         relative = allowlist("uv_tool.json")["conda_file"]
-        lock = read_lock((REPO_ROOT / relative).read_text(encoding="utf-8"), relative)
-        self.assertIsNotNone(semver(lock["version"]))
-        self.assertEqual(lock["target"], "x86_64-unknown-linux-gnu")
-        self.assertRegex(lock["archive"], SHA256)
-        self.assertRegex(lock["binary"], SHA256)
+        text = (REPO_ROOT / relative).read_text(encoding="utf-8")
+        self.assertIsNotNone(semver(read_pin(text, relative)["version"]))
+        self.assertIn("package-managers: {conda: uv-runtime, pypi: uv}", text)
+        self.assertNotIn("tool-lock:", text)
 
     def test_rcc_version_lives_only_in_rcc_env(self):
         for path in (REPO_ROOT / ".github").rglob("*.yml"):

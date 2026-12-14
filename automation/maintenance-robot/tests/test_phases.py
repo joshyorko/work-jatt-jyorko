@@ -1,10 +1,9 @@
-"""Synthetic checks for the Josh Room, RCC, GitHub Actions, and Python package phases."""
+"""Synthetic checks for the Josh Room, RCC, GitHub Actions, Python package, and uv phases."""
 
 from __future__ import annotations
 
 import hashlib
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -241,61 +240,51 @@ class PythonPackagesTests(PhaseCase):
 
 class UvToolTests(PhaseCase):
     CONDA = """rcc:
-  layers:
-    - provider: uv-runtime
-      tool-lock:
-        version: 0.13.13
-        target: x86_64-unknown-linux-gnu
-        archiveSHA256: {old}
-        binarySHA256: {old}
-      packages:
-        - python=3.13.11
-""".replace("{old}", OTHER)
+  schema-version: 1
+  package-managers: {conda: uv-runtime, pypi: uv}
+  uv-version: "0.13.13"  # keep this comment
+  dependencies:
+    - python=3.13.11
+    - pip:
+        - example==0.13.13
+"""
 
     def setUp(self):
         super().setUp()
         self.conda = self.write("conda.yaml", self.CONDA)
-        self.allow("uv_tool.json", {"repo": "astral-sh/uv", "max_major": None, "conda_file": "conda.yaml"})
-        self.github = FakeGitHub(releases={"astral-sh/uv": [
-            release("0.14.0-rc.1", prerelease=True), release("0.14.0"), release("0.13.13")]})
-        self.calls = []
+        self.allow("uv_tool.json", {"repo": "astral-sh/uv", "max_major": 0, "conda_file": "conda.yaml"})
 
-    def runner(self, lock=None, returncode=0):
-        def run(args, **kwargs):
-            self.calls.append((args, kwargs["env"]["ROBOCORP_HOME"]))
-            output = Path(args[args.index("--output") + 1])
-            output.write_text(json.dumps(lock or {"version": "0.14.0", "target": "x86_64-unknown-linux-gnu",
-                                                  "archiveSHA256": DIGEST, "binarySHA256": DIGEST}))
-            return subprocess.CompletedProcess(args, returncode, "", "")
-        return run
+    def update(self, *releases):
+        github = FakeGitHub(releases={"astral-sh/uv": releases})
+        return uv_tool.update(self.repo, self.allowlists, github=github)
 
-    def update(self, runner):
-        with unittest.mock.patch("shutil.which", return_value="/stub/rcc"):
-            return uv_tool.update(self.repo, self.allowlists, github=self.github, runner=runner)
-
-    def test_rewrites_only_the_lock_from_rcc_uv_lock(self):
-        result = self.update(self.runner())
-        expected = self.CONDA.replace("version: 0.13.13", "version: 0.14.0").replace(OTHER, DIGEST)
-        self.assertEqual(self.conda.read_text(), expected)
-        args, home = self.calls[0]
-        self.assertEqual(args[1:6], ["--silent", "holotree", "uv-lock", "--version", "0.14.0"])
-        self.assertNotEqual(home, os.environ.get("ROBOCORP_HOME"))
+    def test_updates_only_the_provider_version_within_the_cap(self):
+        result = self.update(release("1.0.0"), release("0.16.0", draft=True),
+                             release("0.15.0", prerelease=True), release("v0.14.0"), release("0.13.13"))
+        self.assertEqual(self.conda.read_text(), self.CONDA.replace('"0.13.13"', '"0.14.0"'))
+        self.assertEqual(result.changed_files, ["conda.yaml"])
         self.assertEqual((result.changes[0]["before"], result.changes[0]["after"]), ("0.13.13", "0.14.0"))
 
-    def test_bad_lock_or_failed_command_leaves_conda_yaml(self):
-        for runner in (self.runner(returncode=1),
-                       self.runner(lock={"version": "0.14.0", "target": "aarch64-apple-darwin",
-                                         "archiveSHA256": DIGEST, "binarySHA256": DIGEST}),
-                       self.runner(lock={"version": "0.13.0", "target": "x86_64-unknown-linux-gnu",
-                                         "archiveSHA256": DIGEST, "binarySHA256": DIGEST})):
-            with self.subTest(), self.assertRaises(MaintenanceError):
-                self.update(runner)
+    def test_current_or_newer_pin_is_left_alone(self):
+        for tag in ("0.13.13", "0.13.9"):
+            with self.subTest(tag=tag):
+                self.assertFalse(self.update(release(tag)).updated)
+                self.assertEqual(self.conda.read_text(), self.CONDA)
+
+    def test_no_eligible_release_leaves_manifest_unchanged(self):
+        with self.assertRaisesRegex(MaintenanceError, "no stable release"):
+            self.update(release("latest"), release("0.14.0-rc.1"), release("1.0.0"))
         self.assertEqual(self.conda.read_text(), self.CONDA)
 
-    def test_current_lock_is_left_alone(self):
-        self.github.releases["astral-sh/uv"] = [release("0.13.13")]
-        self.assertFalse(self.update(self.runner()).updated)
-        self.assertEqual(self.calls, [])
+    def test_rejects_missing_misplaced_duplicate_or_invalid_pin_before_editing(self):
+        for text in ("rcc:\n", self.CONDA.replace("rcc:", "other:"),
+                     self.CONDA + "  uv-version: 0.13.12\n",
+                     self.CONDA.replace('"0.13.13"', '"0.13"')):
+            with self.subTest(text=text):
+                self.conda.write_text(text)
+                with self.assertRaisesRegex(MaintenanceError, "uv-version"):
+                    self.update(release("0.14.0"))
+                self.assertEqual(self.conda.read_text(), text)
 
 
 class PipPinDowngradeTests(PhaseCase):
