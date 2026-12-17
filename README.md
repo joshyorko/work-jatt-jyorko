@@ -171,19 +171,20 @@ script moves Codex and Claude Code to the new RCC plugin.
 
 This repository runs in a dev container. The lifecycle hooks in
 [.devcontainer/devcontainer.json](.devcontainer/devcontainer.json) install the
-Review tooling after the container is created, verify or repair the runtime each
-time the container starts, and stage Josh Room before Devsy configures the IDE.
-Devsy then installs the staged VSIX through its VS Code customization lifecycle.
+development tools after the container is created, verify or repair the setup
+each time the container starts, and stage Josh Room before Devsy configures the
+IDE. Devsy then installs the staged VSIX through its VS Code customization
+lifecycle.
 
 The devcontainer uses the published Wolfi image directly, matching the working
 personal setup and avoiding a Dockerless build on Kubernetes.
 
 The post-create hook delegates to named scripts in
-[.devcontainer/scripts](.devcontainer/scripts), which install the Review
-dependencies and the stable Homebrew Review package, build `fuse2fs` when it is
-missing, and verify the runtime. The post-start hook runs
-[.devcontainer/scripts/ensure-review-runtime.sh](.devcontainer/scripts/ensure-review-runtime.sh),
-which verifies the runtime and reruns the bootstrap only when required state is
+[.devcontainer/scripts](.devcontainer/scripts), which install command-line
+tools, configure GitHub access, and stage the editor extensions. The post-start
+hook runs
+[.devcontainer/scripts/ensure-devcontainer.sh](.devcontainer/scripts/ensure-devcontainer.sh),
+which verifies the setup and reruns the bootstrap only when required state is
 missing. The bootstrap also runs
 [.devcontainer/scripts/stage-josh-room.sh](.devcontainer/scripts/stage-josh-room.sh),
 which downloads the pinned Josh Room VSIX from its GitHub release, verifies its
@@ -211,8 +212,8 @@ Staging uses the current user's `~/.cache/josh-room`; set
 
 The bootstrap invokes each setup script through `/bin/bash`, so the lifecycle
 does not depend on executable bits being preserved by the workspace checkout.
-The runtime setup installs `gh`, `apptainer`, `squashfuse`, `gocryptfs`, and `yq` via
-Homebrew, and the Codex CLI via its official installer
+The setup installs `gh`, `yq`, and Python via Homebrew, and the Codex CLI via
+its official installer
 (`curl -fsSL https://chatgpt.com/codex/install.sh | sh`, which stages the binary at
 `~/.local/bin/codex`). The final check reports a clear error if a required
 command is still missing. It also warns, without failing, when git has no
@@ -220,13 +221,7 @@ non-interactive github.com credentials or cannot run `git ls-remote` on the
 workspace's origin with `GIT_TERMINAL_PROMPT=0`. This repository is public, so
 set `GITHUB_GIT_CHECK_REPOSITORY=owner/repo` to a private repository to check
 read access. The check discards git's output, so it never prints a credential.
-Review is installed or upgraded from `joshyorko/tools/review`. Run
-`review owner/repo` with an explicit GitHub repository scope. Review inherits
-the shared OMP configuration via `REVIEW_INHERIT_OMP_CONFIG`.
-
-Bootstrap no longer creates or updates `~/src/review`; existing checkouts and
-user data are left untouched. The Homebrew prefix remains part of the image
-rather than the persistent
+The Homebrew prefix remains part of the image rather than the persistent
 `/home/vscode` volume, so a container rebuild may reinstall Homebrew packages.
 
 Josh Room is not on the Visual Studio Marketplace, so the
@@ -244,22 +239,16 @@ The `$schema` entry in `devcontainer.json` points to
 only accepts Marketplace extension IDs, while Devsy also accepts the staged
 VSIX filesystem path used here.
 
-## Webtop and Review runtime
+## Webtop
 
 From inside the Work-JATT devcontainer, run the **Omarchy: Build and start
 Webtop** VS Code task when you want the desktop. See the
 [Webtop setup](.devcontainer/webtop/README.md) for host requirements and port
 forwarding.
 
-Set `REVIEW_RUNTIME` in `.devcontainer/compose.yaml` to `auto`, `krun`, or
-`apptainer` and recreate the workspace to apply changes. `auto` prefers
-Podman/krun and allows Review to fall back to Apptainer. The default Compose
-configuration maps `/dev/kvm` and enables LUNA Factory. Runtime checks report
-KVM device access and Podman runtime registration.
-
 ## Harvester registry image
 
-The **Publish Harvester image** workflow builds the Work-JATT runtime tools
+The **Publish Harvester image** workflow builds the Work-JATT command-line tools
 into `ghcr.io/jyorko/work-jatt-prebuild`. It tags each image with its Git commit
 and records the digest in the run summary. Give the Harvester Docker host pull
 access to the private package, then set `WORK_JATT_IMAGE` in

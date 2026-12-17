@@ -132,15 +132,15 @@ class SystemdRuntimeTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse(any(call.startswith("sudo ") for call in calls))
 
-    def test_startup_requires_user_manager_before_review_setup(self):
+    def test_startup_requires_user_manager_before_devcontainer_setup(self):
         scripts = self.directory / "scripts"
         scripts.mkdir()
-        startup = scripts / "ensure-review-runtime.sh"
-        shutil.copyfile(ROOT / ".devcontainer/scripts/ensure-review-runtime.sh", startup)
+        startup = scripts / "ensure-devcontainer.sh"
+        shutil.copyfile(ROOT / ".devcontainer/scripts/ensure-devcontainer.sh", startup)
         for filename, label in (
             ("ensure-systemd-user-manager.sh", "manager"),
             ("configure-github-git.sh", "github"),
-            ("check-review-runtime.sh", "review"),
+            ("check-devcontainer.sh", "check"),
             ("prepare-vscode-extensions.sh", "prepare"),
             ("stage-josh-room.sh", "extension"),
             ("stage-work-jatt-extension.sh", "work-jatt-extension"),
@@ -158,7 +158,7 @@ class SystemdRuntimeTests(unittest.TestCase):
         self.log.unlink()
         result, calls = self.run_script(startup)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(calls, ["manager", "github", "review", "claude", "provider-plugins", "prepare", "extension",
+        self.assertEqual(calls, ["manager", "github", "check", "claude", "provider-plugins", "prepare", "extension",
                                  "work-jatt-extension", "configuration"])
 
 

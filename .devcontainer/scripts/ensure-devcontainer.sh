@@ -7,7 +7,7 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 # Before the check, so it reports whether git can reach github.com.
 /bin/bash "${SCRIPT_DIR}/configure-github-git.sh"
 
-if /bin/bash "${SCRIPT_DIR}/check-review-runtime.sh"; then
+if /bin/bash "${SCRIPT_DIR}/check-devcontainer.sh"; then
   /bin/bash "${SCRIPT_DIR}/install-claude-code.sh"
   /bin/bash "${SCRIPT_DIR}/setup-provider-plugins.sh" ||
     echo 'WARNING: Provider plugin setup failed. Rerun .devcontainer/scripts/setup-provider-plugins.sh to repair.' >&2
@@ -15,7 +15,7 @@ if /bin/bash "${SCRIPT_DIR}/check-review-runtime.sh"; then
   /bin/bash "${SCRIPT_DIR}/stage-josh-room.sh"
   /bin/bash "${SCRIPT_DIR}/stage-work-jatt-extension.sh"
   /bin/bash "${SCRIPT_DIR}/configure-codex.sh"
-  echo 'Review runtime is ready.'
+  echo 'Devcontainer setup is ready.'
   exit 0
 else
   check_status="$?"
@@ -26,7 +26,7 @@ if [ "${check_status}" -eq 2 ]; then
   exit "${check_status}"
 fi
 
-echo 'Review runtime is incomplete; running bootstrap.'
-/bin/bash "${SCRIPT_DIR}/bootstrap-review.sh"
-/bin/bash "${SCRIPT_DIR}/check-review-runtime.sh"
+echo 'Devcontainer setup is incomplete; running bootstrap.'
+/bin/bash "${SCRIPT_DIR}/bootstrap-devcontainer.sh"
+/bin/bash "${SCRIPT_DIR}/check-devcontainer.sh"
 /bin/bash "${SCRIPT_DIR}/configure-codex.sh"

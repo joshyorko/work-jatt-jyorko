@@ -17,8 +17,7 @@ The desktop is also published on the Docker host's loopback ports below.
 
 For Harvester, select `default/ubuntu-docker-webtop-v1` when creating the VM.
 The Webtop service can start without `/dev/dri` for headless prebuilds. An
-interactive Omarchy desktop still needs a usable DRM device. The initializer
-enables DRM passthrough when the host provides it. Work-JATT needs `/dev/kvm`. Omarchy now
+interactive Omarchy desktop still needs a usable DRM device. The initializer enables DRM passthrough when the host provides it. Omarchy now
 starts on the VM's Docker daemon, rather than the daemon inside Work-JATT.
 Rebuilding an existing image-based workspace is required to adopt this layout;
 starting its old container does not convert it. Back up any uncommitted work

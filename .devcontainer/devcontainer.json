@@ -1,6 +1,6 @@
 {
     "$schema": "../.vscode/devsy-devcontainer.schema.json",
-    "name": "Room of Requirement - Review Lab",
+    "name": "Work-JATT",
     "initializeCommand": ["bash", "${localWorkspaceFolder}/.devcontainer/webtop/initialize.sh", "${localWorkspaceFolder}"],
     "dockerComposeFile": ["webtop/compose.yaml", "webtop/compose.extensions.yaml", "compose.yaml"],
     "service": "work-jatt",
@@ -30,11 +30,11 @@
     "waitFor": "postStartCommand",
     "postCreateCommand": [
         "/bin/bash",
-        "${containerWorkspaceFolder}/.devcontainer/scripts/bootstrap-review.sh"
+        "${containerWorkspaceFolder}/.devcontainer/scripts/bootstrap-devcontainer.sh"
     ],
     "postStartCommand": [
         "/bin/bash",
-        "${containerWorkspaceFolder}/.devcontainer/scripts/ensure-review-runtime.sh"
+        "${containerWorkspaceFolder}/.devcontainer/scripts/ensure-devcontainer.sh"
     ],
     "postAttachCommand": [
         "/bin/bash",

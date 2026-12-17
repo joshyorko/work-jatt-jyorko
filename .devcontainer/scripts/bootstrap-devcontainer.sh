@@ -18,13 +18,11 @@ run_script() {
 # Invoke child scripts through Bash instead of relying on executable bits. This
 # also works when the workspace was checked out with scripts tracked as 0644.
 run_script prepare-vscode-extensions.sh
-run_script install-review-tools.sh
+run_script install-devcontainer-tools.sh
 run_script install-claude-code.sh
 run_script setup-provider-plugins.sh || echo 'WARNING: Provider plugin setup failed. Rerun .devcontainer/scripts/setup-provider-plugins.sh to repair.' >&2
-run_script install-review-package.sh
-run_script build-fuse2fs.sh
 run_script stage-josh-room.sh
 run_script stage-work-jatt-extension.sh
 
 run_script configure-github-git.sh
-run_script check-review-runtime.sh
+run_script check-devcontainer.sh

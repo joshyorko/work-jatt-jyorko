@@ -28,7 +28,7 @@ class JoshRoomStagingTests(unittest.TestCase):
         for folder in (".devcontainer", ".vscode"):
             shutil.copytree(ROOT / folder, self.root / folder)
         # Fixture checks must never bootstrap tools on the workstation.
-        (self.root / ".devcontainer/scripts/bootstrap-review.sh").write_text(
+        (self.root / ".devcontainer/scripts/bootstrap-devcontainer.sh").write_text(
             "#!/usr/bin/env bash\nexit 97\n")
         for name in ('configure-codex', 'configure-github-git', 'ensure-systemd-user-manager'):
             (self.root / f'.devcontainer/scripts/{name}.sh').write_text('#!/bin/bash\nexit 0\n')
@@ -111,7 +111,7 @@ exit 22
         self.assertEqual(result.returncode, 0, result.stderr)
         stable = self.cache / "josh-room.vsix"
         stable.unlink()
-        check = self.root / ".devcontainer/scripts/check-review-runtime.sh"
+        check = self.root / ".devcontainer/scripts/check-devcontainer.sh"
         check.write_text("#!/usr/bin/env bash\nexit 0\n")
         setup = self.root / ".devcontainer/scripts/setup-provider-plugins.sh"
         setup.write_text("#!/usr/bin/env bash\nexit 0\n")
@@ -119,7 +119,7 @@ exit 22
         launcher.parent.mkdir(parents=True, exist_ok=True)
         launcher.write_text("#!/bin/bash\ntest \"$1\" = --version\n")
         launcher.chmod(0o755)
-        result = self.run_script(".devcontainer/scripts/ensure-review-runtime.sh")
+        result = self.run_script(".devcontainer/scripts/ensure-devcontainer.sh")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue((self.home / ".vscode-server/extensions").is_dir())
         self.assertTrue((self.home / ".vscode-server-insiders/extensions").is_dir())
@@ -130,11 +130,11 @@ exit 22
         token = self.home / ".token"
         token.write_text("existing token")
         before = token.stat()
-        (self.root / ".devcontainer/scripts/bootstrap-review.sh").write_text('''#!/usr/bin/env bash
+        (self.root / ".devcontainer/scripts/bootstrap-devcontainer.sh").write_text('''#!/usr/bin/env bash
 touch "$HOME/bootstrap-called"
 exit 97
 ''')
-        result = self.run_script(".devcontainer/scripts/ensure-review-runtime.sh")
+        result = self.run_script(".devcontainer/scripts/ensure-devcontainer.sh")
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertEqual(list(self.home.iterdir()), [token])
         self.assertEqual(token.stat(), before)
@@ -272,17 +272,15 @@ echo 'joshyorko.josh-room@0.1.99' > "$HOME/registry-code-insiders"''')
 
     def test_bootstrap_prepares_extension_directories_before_tool_setup(self):
         scripts = self.root / ".devcontainer/scripts"
-        shutil.copy2(ROOT / ".devcontainer/scripts/bootstrap-review.sh",
-                     scripts / "bootstrap-review.sh")
-        for name in ("install-review-package", "build-fuse2fs",
-                     "check-review-runtime"):
-            (scripts / f"{name}.sh").write_text("#!/usr/bin/env bash\nexit 0\n")
-        (scripts / "install-review-tools.sh").write_text('''#!/usr/bin/env bash
+        shutil.copy2(ROOT / ".devcontainer/scripts/bootstrap-devcontainer.sh",
+                     scripts / "bootstrap-devcontainer.sh")
+        (scripts / "check-devcontainer.sh").write_text("#!/usr/bin/env bash\nexit 0\n")
+        (scripts / "install-devcontainer-tools.sh").write_text('''#!/usr/bin/env bash
 test -d "$HOME/.vscode-server/extensions" &&
 test -d "$HOME/.vscode-server-insiders/extensions"
 ''')
         self.assertEqual(self.pin_and_stage().returncode, 0)
-        result = self.run_script(".devcontainer/scripts/bootstrap-review.sh")
+        result = self.run_script(".devcontainer/scripts/bootstrap-devcontainer.sh")
         self.assertEqual(result.returncode, 0, result.stderr)
 
 

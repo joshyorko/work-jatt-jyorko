@@ -4,17 +4,10 @@ services:
   work-jatt:
     image: ${WORK_JATT_IMAGE:-ghcr.io/joshyorko/room-of-requirement:wolfi-systemd}
     pull_policy: ${WORK_JATT_PULL_POLICY:-missing}
-    privileged: true
-    devices:
-      - /dev/kvm:/dev/kvm
     environment:
       DEV_CONTAINERS_SKIP_GCOMPAT_INSTALL: "true"
       HOMEBREW_NO_ANALYTICS: "1"
       TZ: Etc/UTC
-      REVIEW_INHERIT_OMP_CONFIG: "1"
-      REVIEW_RUNTIME: auto
-      LUNA_FACTORY_ENABLED: "1"
-      LUNA_FACTORY_CAPACITY: "3"
       WORK_JATT_COMPOSE_PROJECT: ${COMPOSE_PROJECT_NAME}
     volumes:
       - type: bind

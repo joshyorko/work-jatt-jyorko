@@ -56,7 +56,7 @@ require_command() {
   if command -v "${command_name}" >/dev/null 2>&1; then
     printf '%-12s %s\n' "${command_name}:" "$(command -v "${command_name}")"
   else
-    echo "ERROR: required Review runtime command is missing: ${command_name}" >&2
+    echo "ERROR: required devcontainer command is missing: ${command_name}" >&2
     return 1
   fi
 }
@@ -64,10 +64,7 @@ require_command() {
 printf '\n=== Dev container environment ===\n'
 for variable_name in \
   DEV_CONTAINERS_SKIP_GCOMPAT_INSTALL \
-  HOMEBREW_NO_ANALYTICS \
-  REVIEW_INHERIT_OMP_CONFIG \
-  LUNA_FACTORY_ENABLED \
-  LUNA_FACTORY_CAPACITY; do
+  HOMEBREW_NO_ANALYTICS; do
   require_environment "${variable_name}"
 done
 
@@ -82,27 +79,12 @@ require_managed_codex() {
   "${launcher}" --version
 }
 
-printf '\n=== Installed Review package ===\n'
-brew list --versions joshyorko/tools/review
-printf '\n=== Review runtime ===\n'
+printf '\n=== Devcontainer tools ===\n'
 require_command gh
-require_command apptainer
-require_command squashfuse
-require_command gocryptfs
-require_command fuse2fs
-require_command review
 require_command yq
 require_command python3
 require_managed_codex
-printf '\n'
-if [ -e /dev/fuse ]; then
-  echo '/dev/fuse: READY'
-else
-  echo 'WARNING: /dev/fuse is missing'
-fi
-/bin/bash "${SCRIPT_DIR}/check-kvm-runtime.sh"
 printf '\n=== GitHub over HTTPS ===\n'
 check_github_git
-printf '\nReview runtime check complete.\n'
+printf '\nDevcontainer check complete.\n'
 echo 'Next: gh auth login'
-echo 'Run: review owner/repo'

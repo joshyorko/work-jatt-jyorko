@@ -293,13 +293,13 @@ class AgentWorkflowSetupTests(unittest.TestCase):
 
     def test_lifecycle_hooks_run_provider_setup_after_provider_clis_are_available(self):
         repo = Path(__file__).resolve().parents[1]
-        bootstrap = (repo / ".devcontainer/scripts/bootstrap-review.sh").read_text()
-        runtime = (repo / ".devcontainer/scripts/ensure-review-runtime.sh").read_text()
+        bootstrap = (repo / ".devcontainer/scripts/bootstrap-devcontainer.sh").read_text()
+        runtime = (repo / ".devcontainer/scripts/ensure-devcontainer.sh").read_text()
         task = (repo / ".vscode/install-t3-service.sh").read_text()
         self.assertLess(bootstrap.index("run_script install-claude-code.sh"),
                         bootstrap.index("run_script setup-provider-plugins.sh"))
         self.assertLess(bootstrap.index("run_script setup-provider-plugins.sh"),
-                        bootstrap.index("run_script install-review-package.sh"))
+                        bootstrap.index("run_script stage-josh-room.sh"))
         self.assertLess(runtime.index("/install-claude-code.sh"),
                         runtime.index("/setup-provider-plugins.sh"))
         self.assertLess(task.index("/setup-provider-plugins.sh"),
