@@ -30,7 +30,8 @@ class JoshRoomStagingTests(unittest.TestCase):
         # Fixture checks must never bootstrap tools on the workstation.
         (self.root / ".devcontainer/scripts/bootstrap-devcontainer.sh").write_text(
             "#!/usr/bin/env bash\nexit 97\n")
-        for name in ('configure-codex', 'configure-github-git', 'ensure-systemd-user-manager'):
+        for name in ('configure-codex', 'configure-github-git', 'ensure-systemd-user-manager',
+                     'install-claude-code', 'setup-provider-plugins'):
             (self.root / f'.devcontainer/scripts/{name}.sh').write_text('#!/bin/bash\nexit 0\n')
         self.pin = self.root / ".devcontainer/josh-room.env"
         self.cache = self.root / "cache"

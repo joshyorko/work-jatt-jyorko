@@ -1,4 +1,4 @@
-"""Scratch-home checks for pinned provider plugins and Luna Factory V1."""
+"""Scratch-home checks for provider skills, the tester MCP and Luna Factory V1."""
 
 from __future__ import annotations
 
@@ -221,6 +221,181 @@ class AgentWorkflowSetupTests(unittest.TestCase):
             setup.ensure_claude(checkout, self.cache),
             setup.ensure_t3_v1(checkout, self.home / ".cache/work-jatt", self.workflow_root, self.home),
         ]
+
+    def _pstack(self, revision="a" * 40):
+        source = self.cache / "pstack" / revision
+        (self.root / ".devcontainer/pstack.lock").write_text(revision)
+        shutil.copyfile(SCRIPT.parents[1] / "pstack-models.md", self.root / ".devcontainer/pstack-models.md")
+        for path in ("skills/bro/SKILL.md", "skills/bro/agents/openai.yaml", "skills/setup-pstack/SKILL.md",
+                     "skills/poteto-mode/SKILL.md", "docs/harness/claude-code.md"):
+            (source / path).parent.mkdir(parents=True, exist_ok=True)
+            (source / path).write_text(path)
+        (source / "plugin.json").write_text('{"name":"pstack"}')
+        return setup.PinnedCheckout(revision, source)
+
+    def test_pstack_installs_and_repairs_skills_without_clobbering_custom_rules(self):
+        checkout = self._pstack()
+        codex = self.home / ".agents"
+        claude = self.home / "other claude profile"
+        (claude / "rules").mkdir(parents=True)
+        custom = claude / "rules/pstack-models.md"
+        custom.write_text("my role settings")
+        with patch.dict(os.environ, CLAUDE_CONFIG_DIR=str(claude)), \
+                patch.object(setup, "ensure_checkout", return_value=checkout) as fetch:
+            self.assertEqual([r.state for r in setup.setup_pstack(self.cache, False)], ["READY"] * 3)
+            fetch.assert_called_once_with("a" * 40, self.cache / "pstack", setup.PSTACK_UPSTREAM)
+            first = (codex / "skills/bro").lstat().st_ino
+            (claude / "skills/bro").unlink()
+            setup.setup_pstack(self.cache, False)
+            self.assertEqual((codex / "skills/bro").lstat().st_ino, first)
+            for profile in (codex, claude):
+                bro = profile / "skills/bro"
+                self.assertEqual((bro / "SKILL.md").read_text(), "skills/bro/SKILL.md")
+                self.assertTrue((bro / "../../docs/harness/claude-code.md").is_file())
+            rule = codex / "pstack-models.md"
+            self.assertIn("swarm workers: inherit-parent", rule.read_text())
+            self.assertEqual(custom.read_text(), "my role settings")
+            rule.write_text("changed")
+            replacement = claude / "skills/bro"
+            replacement.unlink()
+            replacement.symlink_to(self.root / "different-source")
+            setup.setup_pstack(self.cache, True)
+            self.assertEqual(rule.read_text(), "changed")
+            self.assertEqual(custom.read_text(), "my role settings")
+            self.assertTrue(replacement.is_symlink())
+            self.assertFalse((codex / "skills/bro").is_symlink())
+            self.assertEqual(fetch.call_count, 2)
+
+    def test_codex_alias_copies_the_skill_and_invocation_policy_and_respects_profiles(self):
+        checkout = self._pstack()
+        profile = self.root / "custom codex"
+        alias = profile / "skills/bro"
+        with patch.dict(os.environ, CODEX_HOME=str(profile)):
+            self.assertEqual(setup.codex_bro_alias(self.cache, checkout).state, "READY")
+            self.assertFalse(alias.is_symlink())
+            for relative in ("SKILL.md", "agents/openai.yaml"):
+                path = alias / relative
+                self.assertFalse(path.is_symlink())
+                self.assertEqual(path.read_bytes(), (checkout.path / "skills/bro" / relative).read_bytes())
+            (alias / "agents/openai.yaml").unlink()
+            setup.codex_bro_alias(self.cache, checkout)
+            self.assertTrue((alias / "agents/openai.yaml").is_file())
+        setup.codex_bro_alias(self.cache, None)
+        self.assertTrue(alias.exists())
+        with patch.dict(os.environ, CODEX_HOME=str(profile)):
+            setup.codex_bro_alias(self.cache, None)
+        self.assertFalse(alias.exists())
+
+    def test_codex_bro_preserves_user_owned_and_edited_skills(self):
+        checkout = self._pstack()
+        alias = self.home / ".codex/skills/bro"
+        alias.mkdir(parents=True)
+        existing = alias / "SKILL.md"
+        existing.write_text("user-owned")
+        self.assertEqual(setup.codex_bro_alias(self.cache, checkout).state, "SKIPPED")
+        setup.codex_bro_alias(self.cache, None)
+        self.assertEqual(existing.read_text(), "user-owned")
+        shutil.rmtree(alias)
+        setup.codex_bro_alias(self.cache, checkout)
+        existing.write_text("changed")
+        self.assertEqual(setup.codex_bro_alias(self.cache, checkout).state, "SKIPPED")
+        self.assertEqual(setup.codex_bro_alias(self.cache, None).state, "SKIPPED")
+        self.assertEqual(existing.read_text(), "changed")
+
+    def test_provider_wrapper_orders_registration_and_service_and_forwards_rollback(self):
+        wrapper = self.root / "setup-provider-plugins.sh"
+        shutil.copyfile(SCRIPT.with_name(wrapper.name), wrapper)
+        (self.root / "ensure-agent-workflows.py").write_text(
+            'import sys\nprint("provider", *sys.argv[1:])\n')
+        (self.root / "setup-nrt-tester.sh").write_text('echo "service" "$@"\n')
+        for args, expected in (
+            ([], ["provider", "service"]),
+            (["--rollback"], ["provider --rollback", "service --rollback"]),
+            (["--bind-legacy-profile", "claude"], ["provider --bind-legacy-profile claude"]),
+        ):
+            actual = subprocess.run(["/bin/bash", str(wrapper), *args], check=True, capture_output=True,
+                                    text=True, env={**self.env, "PATH": f"{Path(sys.executable).parent}:/bin:/usr/bin"})
+            self.assertEqual(actual.stdout.splitlines(), expected)
+
+    def test_pstack_pin_change_preserves_collisions_and_offline_rollback(self):
+        profile = self.home / ".agents"
+        models = profile / "pstack-models.md"
+        unrelated = profile / "skills/bro"
+        unrelated.mkdir(parents=True)
+        (unrelated / "SKILL.md").write_text("preexisting")
+        for revision in "ab":
+            checkout = self._pstack(revision * 40)
+            result = setup.pstack_profile(profile, models, self.cache, checkout)
+            self.assertEqual(result.state, "SKIPPED")
+            self.assertEqual((profile / "skills/setup-pstack").resolve(), checkout.path / "skills/setup-pstack")
+        self.assertTrue(models.exists())
+        setup.pstack_profile(profile, models, self.cache, None)
+        self.assertFalse(models.exists())
+        self.assertEqual((unrelated / "SKILL.md").read_text(), "preexisting")
+        self.assertFalse((profile / "skills/setup-pstack").is_symlink())
+
+    def test_pstack_pin_validates_the_origin_revision_and_skill_files(self):
+        checkout = self._pstack()
+        def validate(origin):
+            with patch.object(setup, "checked_git", side_effect=[origin, checkout.revision, ""]):
+                setup.validate_checkout(checkout.path, checkout.revision, setup.PSTACK_UPSTREAM)
+        validate(setup.PSTACK_UPSTREAM)
+        with self.assertRaises(setup.SetupError):
+            validate(setup.UPSTREAM)
+        (checkout.path / "skills/bro/SKILL.md").unlink()
+        with self.assertRaises(setup.SetupError):
+            validate(setup.PSTACK_UPSTREAM)
+
+    def test_user_mcp_repair_and_rollback_are_scoped_and_idempotent(self):
+        codex = self.home / "custom codex/config.toml"
+        claude = self.home / "custom claude/.claude.json"
+        codex.parent.mkdir()
+        claude.parent.mkdir()
+        url = "http://127.0.0.1:8080/mcp"
+        def fake_mcp(args):
+            if args == ["codex", "mcp", "add", "nrt-tester", "--url", url]:
+                codex.write_text(f'[mcp_servers.nrt-tester]\nurl = "{url}"\n')
+            elif args == ["claude", "mcp", "add", "--scope", "user", "--transport", "http", "nrt-tester", url]:
+                claude.write_text(json.dumps({"mcpServers": {"nrt-tester": {"url": url, "type": "http"}}}))
+            elif args == ["codex", "mcp", "remove", "nrt-tester"]:
+                codex.write_text("")
+            elif args == ["claude", "mcp", "remove", "--scope", "user", "nrt-tester"]:
+                claude.write_text("{}")
+            else:
+                self.fail(f"unexpected command: {args}")
+
+        with patch.dict(os.environ, CODEX_HOME=str(codex.parent), CLAUDE_CONFIG_DIR=str(claude.parent)), \
+                patch.object(setup, "run", side_effect=fake_mcp) as cli:
+            for provider in ("codex", "claude"):
+                for _ in range(2):
+                    self.assertEqual(setup.configure_tester(provider, self.cache, False).state, "READY")
+            self.assertEqual(cli.call_count, 2)
+            codex.unlink()
+            self.assertEqual(setup.configure_tester("codex", self.cache, False).state, "READY")
+            for provider in ("codex", "claude"):
+                for _ in range(2):
+                    self.assertEqual(setup.configure_tester(provider, self.cache, True).state, "READY")
+            self.assertEqual(cli.call_count, 5)
+
+    def test_user_mcp_preserves_disabled_custom_and_preexisting_registrations(self):
+        codex = self.home / ".codex/config.toml"
+        codex.parent.mkdir()
+        codex.write_text('[mcp_servers.nrt-tester]\nurl = "http://localhost:1777/mcp"\nenabled = false\n')
+        claude = self.home / ".claude.json"
+        claude.write_text(json.dumps({"mcpServers": {"nrt-tester": {"url": setup.TESTER_URL, "type": "http"}}}))
+        self.assertEqual(setup.configure_tester("codex", self.cache, False).state, "SKIPPED")
+        self.assertEqual(setup.configure_tester("claude", self.cache, False).state, "READY")
+        self.assertEqual(setup.configure_tester("claude", self.cache, True).state, "READY")
+        self.assertEqual(self.calls, [])
+        self.assertIn("nrt-tester", claude.read_text())
+
+    def test_mcp_registration_precedes_fetch_and_does_not_require_the_tester_checkout(self):
+        with patch.object(setup, "configure_tester", return_value=setup.ComponentResult("MCP", "READY", "")) as mcp, \
+                patch.object(setup, "ensure_checkout", side_effect=setup.SetupError("offline")), \
+                patch.object(sys, "argv", [str(SCRIPT)]), contextlib.redirect_stdout(io.StringIO()):
+            setup.main()
+            self.assertEqual([c.args for c in mcp.call_args_list],
+                             [("codex", self.cache, False), ("claude", self.cache, False)])
 
     def test_reconcile_installs_only_rcc_and_restores_deleted_managed_workflow(self):
         checkout = self._setup_checkout()

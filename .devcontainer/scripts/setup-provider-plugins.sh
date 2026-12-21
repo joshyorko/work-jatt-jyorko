@@ -9,3 +9,8 @@ else
     python=python3.13
 fi
 "${python}" "${script_dir}/ensure-agent-workflows.py" "$@"
+
+# Register the endpoint first. The tester checkout can arrive later with a Josh Room.
+if [[ $# == 0 || ${1:-} == --rollback ]]; then
+    /bin/bash "${script_dir}/setup-nrt-tester.sh" "$@"
+fi

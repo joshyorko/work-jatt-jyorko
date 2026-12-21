@@ -129,32 +129,52 @@ Repair the runtime manually inside the attached container with:
 bash .devcontainer/scripts/ensure-systemd-user-manager.sh
 ```
 
-## RCC Automation and Luna Factory V1
+## Codex and Claude Code setup
 
-After Codex and Claude Code are available, the container bootstrap and runtime
-repair hooks register the pinned `joshyorko/plugins` marketplace and enable
-RCC Automation for both providers. They also install the native Luna Factory
-V1 workflow and skill. The setup reads `.devcontainer/plugins.lock`; its
-current reviewed pin is `c5df0a748ddf76f6440c76ade35d3b7aec079f68`.
-The shared provider setup is ported from
-[upstream PR #12](https://github.com/jyorko/work-jatt/pull/12), merged at
-`026e7fe6eda3742734822f96614ef39250b01d1c`; this fork deliberately invokes
-the pinned installer's default V1 mode.
+The dev container waits for `postStartCommand` before attaching the editor.
+The creation and start hooks both run the same provider setup. The container's
+T3 service installer also runs it before starting T3. A new terminal needs no
+setup commands.
+
+- **RCC Automation** comes from the `joshyorko/plugins` marketplace for both
+  clients. [The plugin lock](.devcontainer/plugins.lock) pins the reviewed revision
+  `df06e21e4a33b1a2c3ac07b9f10e5ad0877381b4`. Work-JATT stages only the four
+  Luna Factory V1 files from that revision. Existing V2 files stay in place.
+- **pstack** comes from the [standalone mirror](https://github.com/backnotprop/pstack)
+  at the [pstack lock](.devcontainer/pstack.lock) revision. The installer links
+  its skills into `~/.agents/skills` and `~/.claude/skills` from one checkout
+  under `~/.cache/work-jatt/pstack`. Codex discovers the links under
+  `$pstack:`, so setup also copies the `bro` skill and its explicit invocation
+  policy to `$CODEX_HOME/skills/bro` (normally `~/.codex/skills/bro`). Use
+  `$bro` in Codex or `/bro` in Claude Code for a plain-language recap.
+  The [model defaults](.devcontainer/pstack-models.md)
+  inherit the current chat model and effort for every role. Customize
+  `~/.agents/pstack-models.md` or `~/.claude/rules/pstack-models.md` with
+  `$pstack:setup-pstack` or `/setup-pstack`. Startup preserves those choices.
+- **NRT tester** registers as `nrt-tester` at `http://127.0.0.1:8080/mcp` in
+  both user profiles. Registration runs even when the plugin repositories
+  are unavailable or Josh Room has yet to mount the tester checkout. The
+  [tester service](docs/nrt-tester.md) handles startup separately. Wait for
+  the service to load its tools before calling them.
 
 Run `bash .devcontainer/scripts/setup-provider-plugins.sh` to inspect or repair
-the setup. It reports provider enablement, V1 files staged for T3, and live
-service registration separately. `REGISTERED` means the running service
-reported `luna-factory@1`. `UNVERIFIED` means no matching service report was
-available. The script does not start or restart T3; enable Workflows in
-Settings → Labs if the service reports it disabled. Start a fresh provider
-session to discover RCC skills and the `luna-factory-t3` skill.
-The upstream merge's live provider discovery and T3 registration were
-unverified; static checks in this repository do not claim that live acceptance.
+the setup. Check each result for conflicts, including an existing skill with
+the same name or a customized tester registration. Use `codex mcp get nrt-tester`
+and `claude mcp get nrt-tester` to inspect the two profiles. New sessions pick
+up installed skills. Set `CODEX_HOME` or `CLAUDE_CONFIG_DIR` before setup to
+target a custom client profile. Codex still discovers shared user skills under
+`~/.agents/skills`.
 
-Run `bash .devcontainer/scripts/setup-provider-plugins.sh --rollback` to remove
-only provider entries and unchanged V1 files recorded as created by Work-JATT.
-Existing settings, V2 workflow files, and any modified or unowned files are
-preserved.
+T3 registration is separate from staging the Luna Factory workflow files.
+`REGISTERED` means the running service reported `luna-factory@1`.
+`UNVERIFIED` means no matching service report was available. The script leaves
+T3 running as-is. Enable Workflows in Settings → Labs if the service reports
+it disabled.
+
+Run `bash .devcontainer/scripts/setup-provider-plugins.sh --rollback` to
+disable the managed tester service and remove unchanged registrations,
+skill links, model defaults and V1 files created by Work-JATT. Setup preserves
+unowned entries and local edits. The next container start runs setup again.
 
 ### Keeping pins current
 
@@ -166,6 +186,10 @@ Josh Room pin, [rcc.env](rcc.env), GitHub Actions pins, and the robot's own
 Python packages, then opens or refreshes one pull request on
 `maintenance/automated`. Merging a plugins-pin update and rerunning the setup
 script moves Codex and Claude Code to the new RCC plugin.
+
+Review pstack revisions separately. To upgrade, replace the full commit SHA
+in `.devcontainer/pstack.lock`, rerun setup, and verify the shared skills and
+model roles in both clients.
 
 ## Josh Room extension
 

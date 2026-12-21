@@ -13,6 +13,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 GUARD = r'''
 set -E
+if [[ "$0" == */setup-nrt-tester.sh ]]; then
+    printf 'tester service setup\n' >> "$CALL_LOG"
+    exit 0
+fi
 command() {
     if [[ "$1" == -v && ( "$2" == python3 || "$2" == python3.13 ) ]]; then
         [[ "$2" == "${TEST_PYTHON:-python3}" ]]
@@ -176,7 +180,9 @@ class TaskTests(unittest.TestCase):
         self.assertIn("installer channel=nightly", calls)
         self.assertTrue(any("https://claude.ai/install.sh" in call for call in calls))
         self.assertIn("claude installer latest", calls)
-        self.assertLess(calls.index("claude --version"), calls.index("t3 service install"))
+        self.assertLess(calls.index("claude --version"), calls.index("provider plugins setup"))
+        self.assertLess(calls.index("provider plugins setup"), calls.index("tester service setup"))
+        self.assertLess(calls.index("tester service setup"), calls.index("t3 service install"))
         self.assertIn("t3 service install", calls)
         self.assertIn("t3 service status", calls)
         settings = self.home / ".t3/service.env"

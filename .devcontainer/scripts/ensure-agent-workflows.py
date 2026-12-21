@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install the pinned RCC plugin and Luna Factory V1 files for this user."""
+"""Prepare provider skills, tester MCP registration and Luna Factory V1 for this user."""
 
 from __future__ import annotations
 
@@ -18,10 +18,14 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 UPSTREAM = "https://github.com/joshyorko/plugins.git"
+PSTACK_UPSTREAM = "https://github.com/backnotprop/pstack.git"
+TESTER_NAME = "nrt-tester"
+TESTER_URL = "http://127.0.0.1:8080/mcp"
 MARKETPLACE = "plugins"
 PLUGIN_ID = "rcc@plugins"
 PLUGIN_RELATIVE_PATH = Path("plugins/rcc")
@@ -89,7 +93,7 @@ def load_json(path: Path) -> Any:
         return json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return {}
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise SetupError(f"could not read {path.name}") from exc
 
 
@@ -112,10 +116,10 @@ def save_json(path: Path, value: Any) -> None:
         staged.unlink(missing_ok=True)
 
 
-def read_revision() -> str:
-    revision = (ROOT / ".devcontainer/plugins.lock").read_text(encoding="utf-8").strip()
+def read_revision(lock: str = "plugins.lock") -> str:
+    revision = (ROOT / ".devcontainer" / lock).read_text(encoding="utf-8").strip()
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
-        raise SetupError(".devcontainer/plugins.lock must contain one full lowercase commit SHA")
+        raise SetupError(f".devcontainer/{lock} must contain one full lowercase commit SHA")
     return revision
 
 
@@ -124,15 +128,25 @@ def checked_git(path: Path, *args: str) -> str:
     return result.stdout.strip()
 
 
-def validate_checkout(path: Path, revision: str) -> None:
+def validate_checkout(path: Path, revision: str, upstream: str = UPSTREAM) -> None:
     if path.is_symlink() or not path.is_dir():
         raise SetupError("pinned checkout path is not a managed directory")
-    if checked_git(path, "config", "--get", "remote.origin.url") != UPSTREAM:
+    if checked_git(path, "config", "--get", "remote.origin.url") != upstream:
         raise SetupError("pinned checkout has a different origin")
     if checked_git(path, "rev-parse", "HEAD") != revision:
         raise SetupError("pinned checkout has a different revision")
     if checked_git(path, "status", "--porcelain", "--untracked-files=all"):
         raise SetupError("pinned checkout has local changes")
+
+    if upstream == PSTACK_UPSTREAM:
+        manifest = load_json(path / "plugin.json")
+        if not isinstance(manifest, dict) or manifest.get("name") != "pstack":
+            raise SetupError("pinned pstack package metadata is missing")
+        for relative in ("skills/bro/SKILL.md", "skills/bro/agents/openai.yaml", "skills/setup-pstack/SKILL.md",
+                         "skills/poteto-mode/SKILL.md", "docs/harness/claude-code.md"):
+            if not (path / relative).is_file():
+                raise SetupError(f"pinned pstack is missing {relative}")
+        return
 
     codex_catalog = load_json(path / ".agents/plugins/marketplace.json")
     claude_catalog = load_json(path / ".claude-plugin/marketplace.json")
@@ -157,24 +171,24 @@ def validate_checkout(path: Path, revision: str) -> None:
         raise SetupError("pinned Luna Factory V1 workflow and skill files are incomplete")
 
 
-def ensure_checkout(revision: str, cache_root: Path) -> PinnedCheckout:
+def ensure_checkout(revision: str, cache_root: Path, upstream: str = UPSTREAM) -> PinnedCheckout:
     cache_root.mkdir(parents=True, exist_ok=True)
     checkout = cache_root / revision
     if checkout.exists() or checkout.is_symlink():
-        validate_checkout(checkout, revision)
+        validate_checkout(checkout, revision, upstream)
         return PinnedCheckout(revision, checkout)
 
     staged = Path(tempfile.mkdtemp(prefix=f".plugins-{revision}.", dir=cache_root))
     try:
         run(["git", "-C", str(staged), "init", "--quiet"])
-        run(["git", "-C", str(staged), "remote", "add", "origin", UPSTREAM])
+        run(["git", "-C", str(staged), "remote", "add", "origin", upstream])
         run(["git", "-C", str(staged), "fetch", "--depth=1", "origin", revision])
         run(["git", "-C", str(staged), "checkout", "--quiet", "--detach", "FETCH_HEAD"])
-        validate_checkout(staged, revision)
+        validate_checkout(staged, revision, upstream)
         try:
             os.rename(staged, checkout)
         except FileExistsError:
-            validate_checkout(checkout, revision)
+            validate_checkout(checkout, revision, upstream)
         return PinnedCheckout(revision, checkout)
     finally:
         if staged.exists():
@@ -204,7 +218,7 @@ class ProviderReceipt:
             raise SetupError(f"{cli} ownership receipt does not match the active profile")
         roots = record.get("roots")
         if not isinstance(roots, dict) or any(
-            key not in {"marketplace", "plugin"} or not isinstance(root, str) or not Path(root).is_absolute()
+            key not in {"marketplace", "plugin", TESTER_NAME} or not isinstance(root, str) or not Path(root).is_absolute()
             for key, root in roots.items()
         ):
             raise SetupError(f"{cli} ownership receipt has invalid roots")
@@ -916,7 +930,7 @@ def rollback_provider(name: str, cache_root: Path) -> ComponentResult:
     cli = "codex" if name == "Codex" else "claude"
     try:
         receipt = ProviderReceipt.load(cli, cache_root)
-        if not receipt.roots:
+        if not {"marketplace", "plugin"}.intersection(receipt.roots):
             return ComponentResult(name, "READY", "no owned entries in this profile")
         if not shutil.which(cli):
             raise SetupError(f"{cli} CLI is missing; recorded state was preserved")
@@ -970,6 +984,205 @@ def rollback_provider(name: str, cache_root: Path) -> ComponentResult:
         return ComponentResult(name, "BLOCKED", str(exc))
 
 
+def tester_entry(path: Path, cli: str) -> dict[str, Any] | None:
+    """Inspect the user file without starting any MCP servers or listing credentials."""
+    if path.is_symlink():
+        raise SetupError("preserved symlinked user configuration")
+    if not path.exists():
+        return None
+    if cli == "codex":
+        try:
+            config = tomllib.loads(path.read_text(encoding="utf-8"))
+        except ValueError as exc:
+            raise SetupError("could not parse Codex user configuration") from exc
+        key = "mcp_servers"
+    else:
+        config = load_json(path)
+        key = "mcpServers"
+    if not isinstance(config, dict) or not isinstance(config.get(key, {}), dict):
+        raise SetupError("invalid user MCP configuration")
+    servers = config.get(key, {})
+    if TESTER_NAME in servers and not isinstance(servers[TESTER_NAME], dict):
+        raise SetupError("invalid nrt-tester entry")
+    return servers.get(TESTER_NAME)
+
+
+def configure_tester(cli: str, cache_root: Path, rollback: bool) -> ComponentResult:
+    name = f"{cli} tester MCP"
+    try:
+        receipt = ProviderReceipt.load(cli, cache_root)
+        expected = {"url": TESTER_URL}
+        if cli == "codex":
+            path = receipt.profile / "config.toml"
+            add = ["add", TESTER_NAME, "--url", TESTER_URL]
+            remove = ["remove", TESTER_NAME]
+        else:
+            directory = receipt.profile if os.environ.get("CLAUDE_CONFIG_DIR") else home_path()
+            path = directory / ".claude.json"
+            expected["type"] = "http"
+            add = ["add", "--scope", "user", "--transport", "http", TESTER_NAME, TESTER_URL]
+            remove = ["remove", "--scope", "user", TESTER_NAME]
+
+        if rollback and not receipt.owns(TESTER_NAME, path):
+            return ComponentResult(name, "READY", "no owned registration in this profile")
+        current = tester_entry(path, cli)
+        if current is not None and current != expected:
+            return ComponentResult(name, "SKIPPED", "preserved customized nrt-tester entry")
+        if rollback:
+            if current is not None:
+                run([cli, "mcp", *remove])
+                if tester_entry(path, cli) is not None:
+                    raise SetupError("tester registration remains after removal")
+            receipt.record(TESTER_NAME, None)
+            return ComponentResult(name, "READY", "removed owned registration")
+        if current is None:
+            run([cli, "mcp", *add])
+            if tester_entry(path, cli) != expected:
+                raise SetupError("could not verify user registration")
+            receipt.record(TESTER_NAME, path)
+        return ComponentResult(name, "READY", f"{TESTER_NAME} registered at {TESTER_URL}")
+    except (OSError, SetupError) as exc:
+        return ComponentResult(name, "BLOCKED", str(exc))
+
+
+def pstack_profile(
+    profile: Path, models: Path, cache_root: Path, checkout: PinnedCheckout | None
+) -> ComponentResult:
+    """A missing checkout requests offline rollback. Never adopt an existing file."""
+    name = f"pstack in {profile}"
+    state_path = cache_root / "pstack-state" / (hashlib.sha256(os.fsencode(profile)).hexdigest() + ".json")
+    state = load_json(state_path)
+    if not isinstance(state, dict) or state.get("profile", str(profile)) != str(profile):
+        raise SetupError("pstack ownership receipt does not match the active profile")
+    old_links = state.get("links", {})
+    if not isinstance(old_links, dict) or any(
+        not re.fullmatch(r"[a-z0-9-]+", key)
+        or not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{40}", value)
+        for key, value in old_links.items()
+    ):
+        raise SetupError("invalid pstack skill receipt")
+
+    skills = profile / "skills"
+    if skills.is_symlink() or models.parent.is_symlink() or profile.is_symlink():
+        raise SetupError("preserved symlinked pstack destination")
+    wanted = {}
+    if checkout:
+        skills.mkdir(parents=True, exist_ok=True)
+        wanted = {path.parent.name: path.parent for path in (checkout.path / "skills").glob("*/SKILL.md")}
+    links = {}
+    conflicts = []
+    for skill in sorted(wanted.keys() | old_links.keys()):
+        destination = skills / skill
+        source = wanted.get(skill)
+        previous = old_links.get(skill)
+        if previous and destination.is_symlink():
+            old_source = cache_root / "pstack" / previous / "skills" / skill
+            if destination.readlink() == old_source:
+                if source == old_source:
+                    links[skill] = previous
+                    continue
+                destination.unlink()
+        if source is None:
+            continue
+        if destination.is_symlink() or destination.exists():
+            if not destination.is_symlink() or destination.readlink() != source:
+                conflicts.append(skill)
+            continue
+        destination.symlink_to(source, target_is_directory=True)
+        links[skill] = checkout.revision
+
+    model_digest = state.get("modelDigest")
+    if checkout and not models.is_symlink() and not models.exists():
+        content = (ROOT / ".devcontainer/pstack-models.md").read_bytes()
+        models.parent.mkdir(parents=True, exist_ok=True)
+        with models.open("xb") as output:
+            output.write(content)
+        model_digest = hashlib.sha256(content).hexdigest()
+    if not checkout:
+        if model_digest and not models.is_symlink() and models.is_file() and file_hash(models) == model_digest:
+            models.unlink()
+        state_path.unlink(missing_ok=True)
+        return ComponentResult(name, "READY", "removed unchanged managed links and model defaults")
+
+    updated = {"profile": str(profile), "links": links, "modelDigest": model_digest}
+    if updated != state:
+        save_json(state_path, updated)
+    detail = f"{len(wanted) - len(conflicts)} skills at {checkout.revision[:12]}"
+    if conflicts:
+        return ComponentResult(name, "SKIPPED", f"{detail}, preserved existing {', '.join(conflicts)}")
+    return ComponentResult(name, "READY", detail)
+
+
+def codex_bro_alias(cache_root: Path, checkout: PinnedCheckout | None) -> ComponentResult:
+    """Codex resolves linked skills to pstack:<name>. Keep $bro directly invocable too."""
+    profile = canonical_path(os.environ.get("CODEX_HOME") or home_path() / ".codex")
+    alias = profile / "skills/bro"
+    key = hashlib.sha256(os.fsencode(profile)).hexdigest()
+    receipt = cache_root / "pstack-state" / f"bro-{key}.json"
+    previous = load_json(receipt)
+    files = ("agents/openai.yaml", "SKILL.md")
+    if any(path.is_symlink() for path in (alias.parent, alias, alias / "agents")):
+        raise SetupError("preserved symlinked Codex bro path")
+    if not isinstance(previous, dict) or (previous and set(previous) != set(files)):
+        raise SetupError("invalid Codex bro ownership receipt")
+    if alias.exists() and not previous:
+        return ComponentResult("Codex $bro", "SKIPPED", "preserved existing bro skill")
+    for name in files:
+        path = alias / name
+        if path.is_symlink() or (path.exists() and (not path.is_file() or file_hash(path) != previous.get(name))):
+            return ComponentResult("Codex $bro", "SKIPPED", "preserved customized bro skill")
+
+    if not checkout:
+        if previous:
+            for name in reversed(files):
+                (alias / name).unlink(missing_ok=True)
+            for folder in (alias / "agents", alias):
+                if folder.is_dir() and not any(folder.iterdir()):
+                    folder.rmdir()
+            receipt.unlink()
+        return ComponentResult("Codex $bro", "READY", "no managed alias remains")
+
+    source = checkout.path / "skills/bro"
+    content = {name: (source / name).read_bytes() for name in files}
+    hashes = {name: hashlib.sha256(data).hexdigest() for name, data in content.items()}
+    (alias / "agents").mkdir(parents=True, exist_ok=True)
+    for name, data in content.items():
+        path = alias / name
+        if not path.exists():
+            with path.open("xb") as output:
+                output.write(data)
+        elif previous.get(name) != hashes[name]:
+            if file_hash(path) != previous.get(name):
+                raise SetupError("bro changed during setup")
+            path.write_bytes(data)
+    if hashes != previous:
+        save_json(receipt, hashes)
+    return ComponentResult("Codex $bro", "READY", "standalone alias with explicit invocation policy")
+
+
+def setup_pstack(cache_root: Path, rollback: bool) -> list[ComponentResult]:
+    checkout = None
+    if not rollback:
+        try:
+            checkout = ensure_checkout(read_revision("pstack.lock"), cache_root / "pstack", PSTACK_UPSTREAM)
+        except (OSError, SetupError) as exc:
+            return [ComponentResult("pstack", "BLOCKED", str(exc))]
+    results = []
+    for profile, rule in (
+        (home_path() / ".agents", "pstack-models.md"),
+        (settings_path(home_path()).parent, "rules/pstack-models.md"),
+    ):
+        try:
+            results.append(pstack_profile(profile, profile / rule, cache_root, checkout))
+        except (OSError, SetupError) as exc:
+            results.append(ComponentResult(f"pstack in {profile}", "BLOCKED", str(exc)))
+    try:
+        results.append(codex_bro_alias(cache_root, checkout))
+    except (OSError, SetupError) as exc:
+        results.append(ComponentResult("Codex $bro", "BLOCKED", str(exc)))
+    return results
+
+
 def print_results(results: list[ComponentResult]) -> None:
     print("Work-JATT agent workflow setup")
     for result in results:
@@ -997,9 +1210,14 @@ def main() -> int:
         if binding:
             print_results(legacy)
             return 0
-        if args == ["--rollback"]:
+        rollback = args == ["--rollback"]
+        # User registrations do not depend on a mounted Josh Room or a successful plugin fetch.
+        providers = [configure_tester(cli, cache_root, rollback) for cli in ("codex", "claude")]
+        providers.extend(setup_pstack(cache_root, rollback))
+        if rollback:
             print_results([
                 *legacy,
+                *providers,
                 rollback_provider("Codex", cache_root),
                 rollback_provider("Claude Code", cache_root),
                 rollback_workflows(cache_root),
@@ -1012,6 +1230,7 @@ def main() -> int:
             detail = str(exc)
             print_results(
                 [
+                    *providers,
                     ComponentResult("Pinned source", "BLOCKED", detail),
                     ComponentResult("Codex", "BLOCKED", "pinned source is unavailable"),
                     ComponentResult("Claude Code", "BLOCKED", "pinned source is unavailable"),
@@ -1022,6 +1241,7 @@ def main() -> int:
 
         results = [
             *legacy,
+            *providers,
             ComponentResult("Pinned source", "READY", f"{revision} at {checkout.path}"),
             ensure_codex(checkout, cache_root),
             ensure_claude(checkout, cache_root),
