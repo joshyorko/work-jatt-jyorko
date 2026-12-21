@@ -101,7 +101,8 @@ def save_json(path: Path, value: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     staged = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     try:
-        with staged.open("w", encoding="utf-8") as output:
+        with staged.open("x", encoding="utf-8") as output:
+            os.fchmod(output.fileno(), 0o600)
             json.dump(value, output, indent=2)
             output.write("\n")
             output.flush()
@@ -207,7 +208,7 @@ class ProviderReceipt:
 
     @classmethod
     def load(cls, cli: str, cache_root: Path) -> ProviderReceipt:
-        variable = "CODEX_HOME" if cli == "codex" else "CLAUDE_CONFIG_DIR"
+        variable = {"codex": "CODEX_HOME", "claude": "CLAUDE_CONFIG_DIR", "copilot": "COPILOT_HOME"}[cli]
         profile = canonical_path(os.environ.get(variable) or home_path() / f".{cli}")
         key = hashlib.sha256(os.fsencode(profile)).hexdigest()
         path = cache_root / "provider-state" / f"{cli}-{key}.json"
@@ -1011,10 +1012,15 @@ def configure_tester(cli: str, cache_root: Path, rollback: bool) -> ComponentRes
     name = f"{cli} tester MCP"
     try:
         receipt = ProviderReceipt.load(cli, cache_root)
-        expected = {"url": TESTER_URL}
+        expected: dict[str, Any] = {"url": TESTER_URL}
         if cli == "codex":
             path = receipt.profile / "config.toml"
             add = ["add", TESTER_NAME, "--url", TESTER_URL]
+            remove = ["remove", TESTER_NAME]
+        elif cli == "copilot":
+            path = receipt.profile / "mcp-config.json"
+            expected.update(type="http", tools=["*"])
+            add = ["add", "--transport", "http", TESTER_NAME, TESTER_URL]
             remove = ["remove", TESTER_NAME]
         else:
             directory = receipt.profile if os.environ.get("CLAUDE_CONFIG_DIR") else home_path()
@@ -1028,18 +1034,30 @@ def configure_tester(cli: str, cache_root: Path, rollback: bool) -> ComponentRes
         current = tester_entry(path, cli)
         if current is not None and current != expected:
             return ComponentResult(name, "SKIPPED", "preserved customized nrt-tester entry")
+        desired = None if rollback else expected
+        if current != desired:
+            if cli == "copilot" and not shutil.which(cli):
+                # Copilot can arrive with the editor after postStart.
+                config = load_json(path)
+                servers = config.setdefault("mcpServers", {})
+                if servers.get(TESTER_NAME) != current:
+                    raise SetupError("Copilot configuration changed during setup")
+                if rollback:
+                    del servers[TESTER_NAME]
+                else:
+                    servers[TESTER_NAME] = expected
+                path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                save_json(path, config)
+            else:
+                command = remove if rollback else add
+                run([cli, "mcp", *command])
+            if tester_entry(path, cli) != desired:
+                raise SetupError("could not verify user registration")
+            if not rollback:
+                receipt.record(TESTER_NAME, path)
         if rollback:
-            if current is not None:
-                run([cli, "mcp", *remove])
-                if tester_entry(path, cli) is not None:
-                    raise SetupError("tester registration remains after removal")
             receipt.record(TESTER_NAME, None)
             return ComponentResult(name, "READY", "removed owned registration")
-        if current is None:
-            run([cli, "mcp", *add])
-            if tester_entry(path, cli) != expected:
-                raise SetupError("could not verify user registration")
-            receipt.record(TESTER_NAME, path)
         return ComponentResult(name, "READY", f"{TESTER_NAME} registered at {TESTER_URL}")
     except (OSError, SetupError) as exc:
         return ComponentResult(name, "BLOCKED", str(exc))
@@ -1108,6 +1126,8 @@ def pstack_profile(
     if updated != state:
         save_json(state_path, updated)
     detail = f"{len(wanted) - len(conflicts)} skills at {checkout.revision[:12]}"
+    if profile == home_path() / ".agents":
+        detail += " shared by Codex and GitHub Copilot"
     if conflicts:
         return ComponentResult(name, "SKIPPED", f"{detail}, preserved existing {', '.join(conflicts)}")
     return ComponentResult(name, "READY", detail)
@@ -1212,7 +1232,7 @@ def main() -> int:
             return 0
         rollback = args == ["--rollback"]
         # User registrations do not depend on a mounted Josh Room or a successful plugin fetch.
-        providers = [configure_tester(cli, cache_root, rollback) for cli in ("codex", "claude")]
+        providers = [configure_tester(cli, cache_root, rollback) for cli in ("codex", "claude", "copilot")]
         providers.extend(setup_pstack(cache_root, rollback))
         if rollback:
             print_results([

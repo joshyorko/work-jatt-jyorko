@@ -129,15 +129,15 @@ Repair the runtime manually inside the attached container with:
 bash .devcontainer/scripts/ensure-systemd-user-manager.sh
 ```
 
-## Codex and Claude Code setup
+## Codex, Claude Code and GitHub Copilot CLI setup
 
 The dev container waits for `postStartCommand` before attaching the editor.
 The creation and start hooks both run the same provider setup. The container's
 T3 service installer also runs it before starting T3. A new terminal needs no
 setup commands.
 
-- **RCC Automation** comes from the `joshyorko/plugins` marketplace for both
-  clients. [The plugin lock](.devcontainer/plugins.lock) pins the reviewed revision
+- **RCC Automation** comes from the `joshyorko/plugins` marketplace for Codex
+  and Claude Code. [The plugin lock](.devcontainer/plugins.lock) pins the reviewed revision
   `df06e21e4a33b1a2c3ac07b9f10e5ad0877381b4`. Work-JATT stages only the four
   Luna Factory V1 files from that revision. Existing V2 files stay in place.
 - **pstack** comes from the [standalone mirror](https://github.com/backnotprop/pstack)
@@ -146,24 +146,27 @@ setup commands.
   under `~/.cache/work-jatt/pstack`. Codex discovers the links under
   `$pstack:`, so setup also copies the `bro` skill and its explicit invocation
   policy to `$CODEX_HOME/skills/bro` (normally `~/.codex/skills/bro`). Use
-  `$bro` in Codex or `/bro` in Claude Code for a plain-language recap.
+  `$bro` in Codex or `/bro` in Claude Code and Copilot CLI for a plain-language
+  recap. Copilot CLI and Codex share `~/.agents/skills` and
+  `~/.agents/pstack-models.md`. Run `copilot skill list` to see personal skills.
   The [model defaults](.devcontainer/pstack-models.md)
   inherit the current chat model and effort for every role. Customize
   `~/.agents/pstack-models.md` or `~/.claude/rules/pstack-models.md` with
   `$pstack:setup-pstack` or `/setup-pstack`. Startup preserves those choices.
 - **NRT tester** registers as `nrt-tester` at `http://127.0.0.1:8080/mcp` in
-  both user profiles. Registration runs even when the plugin repositories
-  are unavailable or Josh Room has yet to mount the tester checkout. The
+  all three user profiles. If Copilot CLI arrives after the container starts,
+  setup prepares its private `~/.copilot/mcp-config.json` ahead of time.
+  Registration runs even when the plugin repositories are unavailable or
+  Josh Room has yet to mount the tester checkout. The
   [tester service](docs/nrt-tester.md) handles startup separately. Wait for
   the service to load its tools before calling them.
 
 Run `bash .devcontainer/scripts/setup-provider-plugins.sh` to inspect or repair
 the setup. Check each result for conflicts, including an existing skill with
-the same name or a customized tester registration. Use `codex mcp get nrt-tester`
-and `claude mcp get nrt-tester` to inspect the two profiles. New sessions pick
-up installed skills. Set `CODEX_HOME` or `CLAUDE_CONFIG_DIR` before setup to
-target a custom client profile. Codex still discovers shared user skills under
-`~/.agents/skills`.
+the same name or a customized tester registration. Use `codex mcp get nrt-tester`,
+`claude mcp get nrt-tester` or `copilot mcp get nrt-tester` to inspect a profile.
+New sessions pick up installed skills. Set `CODEX_HOME`, `CLAUDE_CONFIG_DIR`
+or `COPILOT_HOME` before setup to target a custom client profile.
 
 T3 registration is separate from staging the Luna Factory workflow files.
 `REGISTERED` means the running service reported `luna-factory@1`.
@@ -189,7 +192,7 @@ script moves Codex and Claude Code to the new RCC plugin.
 
 Review pstack revisions separately. To upgrade, replace the full commit SHA
 in `.devcontainer/pstack.lock`, rerun setup, and verify the shared skills and
-model roles in both clients.
+model roles in each client.
 
 ## Josh Room extension
 

@@ -1,8 +1,8 @@
 # NRT tester in Work-JATT
 
-The container registers `nrt-tester` in both user profiles before the editor
-attaches. A systemd user service then runs the tester on
-`http://127.0.0.1:8080/mcp`. It uses the room's Action Server installation
+The container registers `nrt-tester` in the Codex, Claude Code and GitHub
+Copilot CLI user profiles before the editor attaches. A systemd user
+service then runs the tester on `http://127.0.0.1:8080/mcp`. It uses the room's Action Server installation
 and the tester package's own RCC environment. The first start can take a few
 minutes while RCC downloads dependencies.
 
@@ -13,6 +13,7 @@ systemctl --user status work-jatt-nrt-tester.service --no-pager
 journalctl --user -u work-jatt-nrt-tester.service -n 15 --no-pager
 codex mcp get nrt-tester
 claude mcp get nrt-tester
+copilot mcp get nrt-tester
 ```
 
 An active service can still be waiting for a checkout or building the
@@ -57,5 +58,5 @@ To stop just the service, run
 `systemctl --user stop work-jatt-nrt-tester.service`. The next container
 startup enables it again. To remove the Work-JATT service link and stop
 the process, run `bash .devcontainer/scripts/setup-nrt-tester.sh --rollback`.
-The [provider rollback](../README.md#codex-and-claude-code-setup) also removes
+The [provider rollback](../README.md#codex-claude-code-and-github-copilot-cli-setup) also removes
 unchanged client entries that Work-JATT installed.

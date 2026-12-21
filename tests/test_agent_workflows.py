@@ -377,6 +377,45 @@ class AgentWorkflowSetupTests(unittest.TestCase):
                     self.assertEqual(setup.configure_tester(provider, self.cache, True).state, "READY")
             self.assertEqual(cli.call_count, 5)
 
+    def test_copilot_bootstrap_before_cli_install_preserves_other_servers(self):
+        profile = self.home / ".copilot"
+        path = profile / "mcp-config.json"
+        self.assertFalse(profile.exists())
+        self.assertEqual(setup.configure_tester("copilot", self.cache, False).state, "READY")
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        config = json.loads(path.read_text())
+        self.assertEqual(config["mcpServers"]["nrt-tester"],
+                         {"type": "http", "tools": ["*"], "url": setup.TESTER_URL})
+        config["mcpServers"]["other"] = {"type": "http", "url": "http://localhost:8888"}
+        path.write_text(json.dumps(config))
+        before = path.stat().st_ino
+        self.assertEqual(setup.configure_tester("copilot", self.cache, False).state, "READY")
+        self.assertEqual(path.stat().st_ino, before)
+        self.assertEqual(setup.configure_tester("copilot", self.cache, True).state, "READY")
+        del config["mcpServers"]["nrt-tester"]
+        self.assertEqual(json.loads(path.read_text()), config)
+        self.assertEqual(self.calls, [])
+
+    def test_copilot_cli_uses_custom_home_and_preserves_user_tool_selection(self):
+        path = self.home / "copilot profile/mcp-config.json"
+        path.parent.mkdir()
+        entry = {"url": setup.TESTER_URL, "type": "http", "tools": ["*"]}
+        def register(args):
+            self.assertEqual(args, ["copilot", "mcp", "add", "--transport", "http",
+                                    "nrt-tester", setup.TESTER_URL])
+            path.write_text(json.dumps({"mcpServers": {"nrt-tester": entry}}))
+
+        with patch.dict(os.environ, COPILOT_HOME=str(path.parent)), \
+                patch.object(setup.shutil, "which", return_value="/stub/copilot"), \
+                patch.object(setup, "run", side_effect=register) as command:
+            self.assertEqual(setup.configure_tester("copilot", self.cache, False).state, "READY")
+            entry["tools"] = ["check_verint_lab_readiness"]
+            path.write_text(json.dumps({"mcpServers": {"nrt-tester": entry}}))
+            for rollback in (False, True):
+                self.assertEqual(setup.configure_tester("copilot", self.cache, rollback).state, "SKIPPED")
+            self.assertEqual(setup.tester_entry(path, "copilot"), entry)
+            self.assertEqual(command.call_count, 1)
+
     def test_user_mcp_preserves_disabled_custom_and_preexisting_registrations(self):
         codex = self.home / ".codex/config.toml"
         codex.parent.mkdir()
@@ -395,7 +434,8 @@ class AgentWorkflowSetupTests(unittest.TestCase):
                 patch.object(sys, "argv", [str(SCRIPT)]), contextlib.redirect_stdout(io.StringIO()):
             setup.main()
             self.assertEqual([c.args for c in mcp.call_args_list],
-                             [("codex", self.cache, False), ("claude", self.cache, False)])
+                             [("codex", self.cache, False), ("claude", self.cache, False),
+                              ("copilot", self.cache, False)])
 
     def test_reconcile_installs_only_rcc_and_restores_deleted_managed_workflow(self):
         checkout = self._setup_checkout()
