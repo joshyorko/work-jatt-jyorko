@@ -1,0 +1,13 @@
+[Unit]
+Description=Work-JATT local NRT tester MCP
+
+[Service]
+Type=exec
+Environment=PATH=%h/.local/bin:/home/linuxbrew/.linuxbrew/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/bin/bash /workspaces/work-jatt/.devcontainer/scripts/run-nrt-tester.sh
+Restart=on-failure
+RestartSec=30s
+UMask=0077
+
+[Install]
+WantedBy=default.target
