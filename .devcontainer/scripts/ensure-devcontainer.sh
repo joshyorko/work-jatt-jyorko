@@ -27,6 +27,6 @@ if [ "${check_status}" -eq 2 ]; then
 fi
 
 echo 'Devcontainer setup is incomplete; running bootstrap.'
-/bin/bash "${SCRIPT_DIR}/bootstrap-devcontainer.sh"
+/bin/bash "${SCRIPT_DIR}/bootstrap-devcontainer.sh" --repair
 /bin/bash "${SCRIPT_DIR}/check-devcontainer.sh"
 /bin/bash "${SCRIPT_DIR}/configure-codex.sh"
